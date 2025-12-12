@@ -1,13 +1,83 @@
-﻿import React, { useState, useRef } from 'react';
-import { Clock, Coffee, Trash2, Plus, Minus, History, RotateCcw, Palette, X } from 'lucide-react';
+﻿import React, { useState, useRef, useEffect } from 'react';
+import { Clock, Coffee, Trash2, Plus, Minus, History, RotateCcw, Palette, X, Power } from 'lucide-react';
 
-// Glass Component for the "Liquid Glass" effect
+// --- SOUND ENGINE (Synthesizer) ---
+// We create this outside the component to keep it efficient
+const playBootSound = () => {
+  try {
+    const AudioContext = window.AudioContext || window.webkitAudioContext;
+    if (!AudioContext) return;
+    
+    const ctx = new AudioContext();
+    const now = ctx.currentTime;
+    
+    // Master volume for the chord
+    const masterGain = ctx.createGain();
+    masterGain.connect(ctx.destination);
+    masterGain.gain.setValueAtTime(0, now);
+    masterGain.gain.linearRampToValueAtTime(0.4, now + 0.1); // Fade in
+    masterGain.gain.exponentialRampToValueAtTime(0.001, now + 3); // Long fade out
+
+    // Create a rich chord (C Major 7: C3, E3, G3, B3)
+    const notes = [130.81, 164.81, 196.00, 246.94]; 
+    
+    notes.forEach(freq => {
+      const osc = ctx.createOscillator();
+      osc.type = 'triangle'; // "Glassy" sound
+      osc.frequency.value = freq;
+      osc.connect(masterGain);
+      osc.start(now);
+      osc.stop(now + 3);
+    });
+
+    // Add a subtle "shimmer" with a high sine wave
+    const shimmer = ctx.createOscillator();
+    shimmer.type = 'sine';
+    shimmer.frequency.value = 523.25; // C5
+    const shimmerGain = ctx.createGain();
+    shimmerGain.gain.setValueAtTime(0, now);
+    shimmerGain.gain.linearRampToValueAtTime(0.1, now + 0.1);
+    shimmerGain.gain.exponentialRampToValueAtTime(0.001, now + 2);
+    shimmer.connect(shimmerGain);
+    shimmerGain.connect(ctx.destination);
+    shimmer.start(now);
+    shimmer.stop(now + 2);
+
+  } catch (e) {
+    console.error("Audio error", e);
+  }
+};
+
+const playClickSound = (freq = 800) => {
+  try {
+    const AudioContext = window.AudioContext || window.webkitAudioContext;
+    if (!AudioContext) return;
+    const ctx = new AudioContext();
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(freq, ctx.currentTime);
+    osc.frequency.exponentialRampToValueAtTime(freq / 2, ctx.currentTime + 0.1);
+
+    gain.gain.setValueAtTime(0.1, ctx.currentTime);
+    gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.1);
+
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+
+    osc.start();
+    osc.stop(ctx.currentTime + 0.1);
+  } catch (e) {}
+};
+
+
+// Glass Component
 const GlassCard = ({ children, className = "", style = {} }) => (
   <div 
     className={`backdrop-blur-xl bg-white/10 border border-white/20 shadow-[0_8px_32px_0_rgba(0,0,0,0.36)] rounded-3xl overflow-hidden relative ${className}`}
     style={style}
   >
-    {/* Subtle gloss reflection */}
     <div className="absolute top-0 left-0 right-0 h-1/2 bg-gradient-to-b from-white/5 to-transparent pointer-events-none" />
     {children}
   </div>
@@ -21,9 +91,14 @@ const Button = ({ onClick, children, variant = "primary", className = "", disabl
     icon: "bg-black/20 hover:bg-white/10 text-white border border-white/5 active:scale-95 active:bg-white/20"
   };
 
+  const handleClick = (e) => {
+    if (!disabled) playClickSound();
+    onClick(e);
+  };
+
   return (
     <button
-      onClick={onClick}
+      onClick={handleClick}
       disabled={disabled}
       style={style}
       className={`px-4 py-3 rounded-2xl font-semibold transition-all duration-300 flex items-center justify-center gap-2 ${variants[variant]} ${className} ${disabled ? 'opacity-50 cursor-not-allowed shadow-none' : ''}`}
@@ -34,6 +109,7 @@ const Button = ({ onClick, children, variant = "primary", className = "", disabl
 };
 
 export default function App() {
+  const [hasBooted, setHasBooted] = useState(false);
   const [startTime, setStartTime] = useState("09:00");
   const [endTime, setEndTime] = useState("17:00");
   const [breakDuration, setBreakDuration] = useState(30);
@@ -43,36 +119,28 @@ export default function App() {
   const [hue, setHue] = useState(0);
   const [showThemeControls, setShowThemeControls] = useState(false);
 
-  // References
   const startTimeRef = useRef(null);
   const endTimeRef = useRef(null);
   
-  // Dynamic Style for Theme
   const themeStyle = { filter: `hue-rotate(${hue}deg)` };
+
+  const handleBoot = () => {
+    setHasBooted(true);
+    playBootSound();
+  };
 
   const calculateHours = (start, end, breakMins) => {
     if (!start || !end) return { hours: 0, minutes: 0, decimal: 0, error: null };
-
     const [startH, startM] = start.split(':').map(Number);
     const [endH, endM] = end.split(':').map(Number);
-
     let startTotalMins = startH * 60 + startM;
     let endTotalMins = endH * 60 + endM;
-
-    if (endTotalMins < startTotalMins) {
-      endTotalMins += 24 * 60;
-    }
-
+    if (endTotalMins < startTotalMins) endTotalMins += 24 * 60;
     const durationMins = endTotalMins - startTotalMins - breakMins;
-
-    if (durationMins < 0) {
-      return { hours: 0, minutes: 0, decimal: 0, error: "Negative time" };
-    }
-
+    if (durationMins < 0) return { hours: 0, minutes: 0, decimal: 0, error: "Negative time" };
     const hours = Math.floor(durationMins / 60);
     const minutes = durationMins % 60;
     const decimal = (durationMins / 60).toFixed(2);
-
     return { hours, minutes, decimal, error: null };
   };
 
@@ -80,7 +148,6 @@ export default function App() {
 
   const addToHistory = () => {
     if (currentResult.error) return;
-    
     const newEntry = {
       id: Date.now(),
       date: new Date().toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' }),
@@ -90,14 +157,17 @@ export default function App() {
       totalDecimal: parseFloat(currentResult.decimal),
       totalDisplay: `${currentResult.hours}h ${currentResult.minutes}m`
     };
-
     setHistory([newEntry, ...history]);
   };
 
-  const clearHistory = () => setHistory([]);
-  const removeEntry = (id) => setHistory(history.filter(h => h.id !== id));
-
-  const totalWeeklyHours = history.reduce((acc, curr) => acc + curr.totalDecimal, 0).toFixed(2);
+  const clearHistory = () => {
+    playClickSound(600);
+    setHistory([]);
+  };
+  const removeEntry = (id) => {
+    playClickSound(600);
+    setHistory(history.filter(h => h.id !== id));
+  };
 
   const setStandardDay = () => {
     setStartTime("09:00");
@@ -109,24 +179,42 @@ export default function App() {
   const decrementBreak = () => setBreakDuration(prev => Math.max(0, prev - 5));
 
   const openPicker = (ref) => {
+    playClickSound(1000); // Higher pitch for inputs
     try {
       if (ref.current) {
-        if (ref.current.showPicker) {
-          ref.current.showPicker();
-        } else {
-          ref.current.focus();
-        }
+        if (ref.current.showPicker) ref.current.showPicker();
+        else ref.current.focus();
       }
-    } catch (err) {
-      console.log("Picker not supported", err);
-    }
+    } catch (err) { console.log("Picker not supported", err); }
   };
 
+  // --- BOOT SCREEN RENDER ---
+  if (!hasBooted) {
+    return (
+      <div className="min-h-screen bg-[#0f172a] flex items-center justify-center p-4 relative overflow-hidden">
+        {/* Background Animation */}
+        <div className="fixed inset-0 pointer-events-none" style={themeStyle}>
+           <div className="absolute top-[20%] left-[20%] w-[300px] h-[300px] bg-purple-600/20 rounded-full blur-[80px] animate-pulse" />
+           <div className="absolute bottom-[20%] right-[20%] w-[300px] h-[300px] bg-indigo-600/20 rounded-full blur-[80px] animate-pulse" style={{ animationDelay: '1s' }} />
+        </div>
+
+        <button 
+          onClick={handleBoot}
+          className="group relative z-10 p-12 rounded-full bg-white/5 border border-white/10 hover:bg-white/10 hover:scale-105 active:scale-95 transition-all duration-500 backdrop-blur-md shadow-[0_0_50px_rgba(99,102,241,0.2)]"
+        >
+          <Power className="w-16 h-16 text-white/80 group-hover:text-white transition-colors" />
+          <div className="absolute inset-0 rounded-full border border-white/20 animate-ping opacity-20" />
+        </button>
+        <p className="absolute bottom-10 text-white/30 text-sm font-mono tracking-widest uppercase">Tap to Boot</p>
+      </div>
+    );
+  }
+
+  // --- MAIN APP RENDER ---
   return (
-    <div className="min-h-screen bg-[#0f172a] text-white font-sans selection:bg-indigo-500/30 overflow-x-hidden relative transition-colors duration-500">
+    <div className="min-h-screen bg-[#0f172a] text-white font-sans selection:bg-indigo-500/30 overflow-x-hidden relative transition-colors duration-500 animate-in fade-in duration-1000">
       
-      {/* Ambient background glows - Controlled by Hue Slider */}
-      {/* Fixed: Moved style to a real container div instead of 'contents' so filter applies */}
+      {/* Ambient background glows */}
       <div className="fixed inset-0 pointer-events-none overflow-hidden" style={themeStyle}>
         <div className="absolute top-[-10%] left-[-10%] w-[500px] h-[500px] bg-purple-600/30 rounded-full blur-[100px] transition-colors duration-500" />
         <div className="absolute bottom-[10%] right-[-5%] w-[400px] h-[400px] bg-blue-600/20 rounded-full blur-[100px] transition-colors duration-500" />
@@ -136,7 +224,7 @@ export default function App() {
       {/* Theme Control Toggle */}
       <div className="absolute top-4 right-4 z-50">
         <button 
-          onClick={() => setShowThemeControls(!showThemeControls)}
+          onClick={() => { playClickSound(); setShowThemeControls(!showThemeControls); }}
           className="p-3 bg-white/5 border border-white/10 rounded-full hover:bg-white/10 transition-all backdrop-blur-md"
         >
           {showThemeControls ? <X className="w-5 h-5 text-white" /> : <Palette className="w-5 h-5 text-white" style={themeStyle} />}
@@ -171,7 +259,8 @@ export default function App() {
         {/* Header */}
         <div className="text-center space-y-2 pt-4">
           <div 
-            className="inline-flex items-center justify-center p-4 bg-white/5 border border-white/10 rounded-full shadow-[0_0_40px_rgba(99,102,241,0.3)] backdrop-blur-md mb-2 transition-all duration-300"
+            className="inline-flex items-center justify-center p-4 bg-white/5 border border-white/10 rounded-full shadow-[0_0_40px_rgba(99,102,241,0.3)] backdrop-blur-md mb-2 transition-all duration-300 hover:scale-105 cursor-pointer"
+            onClick={() => playClickSound(1200)} // Easter egg click
             style={themeStyle}
           >
             <Clock className="w-8 h-8 text-indigo-300" />
@@ -186,7 +275,8 @@ export default function App() {
           <div className="space-y-8">
             
             {/* Time Inputs */}
-            <div className="grid grid-cols-2 gap-6">
+            {/* Changed grid-cols-2 to grid-cols-1 to widen inputs */}
+            <div className="grid grid-cols-1 gap-6">
               
               <div 
                 className="space-y-3 group cursor-pointer"
